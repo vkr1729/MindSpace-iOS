@@ -39,13 +39,6 @@ public struct ProgressDashboardView: View {
         )
     }
     
-    private var achievements: [CelestialAchievement] {
-        OrbitCalculator().getAchievements(
-            currentStreak: orbitStats.currentStreak,
-            totalSessions: orbitStats.completedSessionsCount
-        )
-    }
-    
     private var inProgressCourses: [(course: CatalogCourse, doneCount: Int)] {
         guard let allCourses = catalogService.manifest?.categories.flatMap({ $0.courses }) else { return [] }
         let completedIDs = Set(completionEvents.filter { $0.isQualifyingMeditation }.map { $0.sessionStableId })
@@ -62,6 +55,13 @@ public struct ProgressDashboardView: View {
     }
     
     public var body: some View {
+        // Derived once per render: each is a full pass over the event log.
+        let stats = orbitStats
+        let activeCourses = inProgressCourses
+        let milestones = OrbitCalculator().getAchievements(
+            currentStreak: stats.currentStreak,
+            totalSessions: stats.completedSessionsCount
+        )
         NavigationStack(path: $path) {
             ZStack {
                 MindSpaceTheme.background.ignoresSafeArea()
@@ -76,7 +76,7 @@ public struct ProgressDashboardView: View {
                             
                             Spacer()
                             
-                            NavigationLink(destination: MonthlyHeatmapView(activeDates: orbitStats.activeDates, dailyMinutes: orbitStats.dailyMinutes)) {
+                            NavigationLink(destination: MonthlyHeatmapView(activeDates: stats.activeDates, dailyMinutes: stats.dailyMinutes)) {
                                 Image(systemName: "calendar")
                                     .font(.title3)
                                     .foregroundStyle(MindSpaceTheme.secondaryAccent)
@@ -93,22 +93,22 @@ public struct ProgressDashboardView: View {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 12)], spacing: 12) {
                             if settingsList.first?.hideStreak != true {
                                 metricBadge(
-                                    title: "\(orbitStats.currentStreak) day streak",
-                                    subtitle: "\(orbitStats.currentStreak)/\(orbitStats.nextMilestoneDays) days",
+                                    title: "\(stats.currentStreak) day streak",
+                                    subtitle: "\(stats.currentStreak)/\(stats.nextMilestoneDays) days",
                                     icon: "chart.line.uptrend.xyaxis",
                                     iconColor: MindSpaceTheme.completion
                                 )
                             }
                             
                             metricBadge(
-                                title: "\(orbitStats.totalMindfulMinutes) min",
+                                title: "\(stats.totalMindfulMinutes) min",
                                 subtitle: "mindful time",
                                 icon: "clock.fill",
                                 iconColor: MindSpaceTheme.accent
                             )
                             
                             metricBadge(
-                                title: "\(orbitStats.completedSessionsCount)",
+                                title: "\(stats.completedSessionsCount)",
                                 subtitle: "sessions",
                                 icon: "checkmark.circle.fill",
                                 iconColor: MindSpaceTheme.warning
@@ -124,8 +124,8 @@ public struct ProgressDashboardView: View {
                                 .padding(.horizontal, 20)
                             
                             MonthlyHeatmapView(
-                                activeDates: orbitStats.activeDates,
-                                dailyMinutes: orbitStats.dailyMinutes
+                                activeDates: stats.activeDates,
+                                dailyMinutes: stats.dailyMinutes
                             )
                             .padding(.horizontal, 20)
                         }
@@ -139,15 +139,15 @@ public struct ProgressDashboardView: View {
                                 
                                 Spacer()
                                 
-                                if !inProgressCourses.isEmpty {
-                                    Text("\(inProgressCourses.count) active")
+                                if !activeCourses.isEmpty {
+                                    Text("\(activeCourses.count) active")
                                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                                         .foregroundColor(MindSpaceTheme.secondaryAccent)
                                 }
                             }
                             .padding(.horizontal, 20)
                             
-                            if inProgressCourses.isEmpty {
+                            if activeCourses.isEmpty {
                                 MindSpaceCard(padding: 20) {
                                     VStack(spacing: 10) {
                                         Image(systemName: "books.vertical")
@@ -173,7 +173,7 @@ public struct ProgressDashboardView: View {
                                 .padding(.horizontal, 20)
                             } else {
                                 VStack(spacing: 10) {
-                                    ForEach(inProgressCourses, id: \.course.id) { item in
+                                    ForEach(activeCourses, id: \.course.id) { item in
                                         courseProgressRow(course: item.course, doneCount: item.doneCount)
                                     }
                                 }
@@ -190,7 +190,7 @@ public struct ProgressDashboardView: View {
                                 
                                 Spacer()
                                 
-                                Text("\(achievements.filter { $0.isUnlocked }.count)/\(achievements.count) unlocked")
+                                Text("\(milestones.filter { $0.isUnlocked }.count)/\(milestones.count) unlocked")
                                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                                     .foregroundColor(MindSpaceTheme.secondaryAccent)
                             }
@@ -198,7 +198,7 @@ public struct ProgressDashboardView: View {
                             
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
-                                    ForEach(achievements) { achievement in
+                                    ForEach(milestones) { achievement in
                                         achievementCard(achievement: achievement)
                                     }
                                 }

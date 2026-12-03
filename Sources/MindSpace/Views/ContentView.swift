@@ -33,7 +33,7 @@ public struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var playbackEngine = PlaybackEngine.shared
+    @Bindable private var playbackEngine = PlaybackEngine.shared
     
     @Query private var settingsList: [UserSettings]
     
@@ -92,6 +92,8 @@ public struct ContentView: View {
         .onAppear {
             setupPlaybackCallbacks()
             checkOnboardingStatus()
+            flushPendingCompletions()
+            LibraryAvailability.shared.refresh()
         }
         .onChange(of: settingsList) { _, newList in
             if let settings = newList.first, !settings.hasCompletedOnboarding {
@@ -101,7 +103,19 @@ public struct ContentView: View {
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background || newPhase == .inactive {
                 playbackEngine.saveCurrentResumePosition()
+            } else if newPhase == .active {
+                flushPendingCompletions()
+                // Files may have arrived via Finder/Files while backgrounded.
+                LibraryAvailability.shared.refresh()
             }
+        }
+    }
+
+    /// Replays completions that failed to persist into the event log.
+    private func flushPendingCompletions() {
+        let container = modelContext.container
+        Task {
+            _ = try? await ProgressActor(modelContainer: container).flushPendingCompletions()
         }
     }
 
@@ -186,21 +200,41 @@ public struct ContentView: View {
         let container = modelContext.container
         
         playbackEngine.onSessionCompleted = { track, playedSeconds, isQualifying, completionId in
+            let timestamp = Date()
+            let timeZone = TimeZone.current
             Task {
-                let actor = ProgressActor(modelContainer: container)
-                try? await actor.recordCompletion(
-                    id: completionId,
-                    sessionStableId: track.id,
-                    courseId: track.courseName,
-                    playedSeconds: playedSeconds,
-                    isQualifying: isQualifying,
-                    contentType: track.contentType,
-                    reflection: nil,
-                    timestamp: Date()
-                )
+                do {
+                    try await ProgressActor(modelContainer: container).recordCompletion(
+                        id: completionId,
+                        sessionStableId: track.id,
+                        courseId: track.courseName,
+                        playedSeconds: playedSeconds,
+                        isQualifying: isQualifying,
+                        contentType: track.contentType,
+                        reflection: nil,
+                        timestamp: timestamp,
+                        timeZoneIdentifier: timeZone.identifier,
+                        gmtOffsetSeconds: timeZone.secondsFromGMT(for: timestamp)
+                    )
+                } catch {
+                    // Never drop a completion: park it in the durable outbox
+                    // (fresh context, so the failed insert doesn't ride along)
+                    // and replay it on the next launch/foreground.
+                    try? await ProgressActor(modelContainer: container).enqueuePendingCompletion(
+                        id: completionId,
+                        sessionStableId: track.id,
+                        courseId: track.courseName,
+                        playedSeconds: playedSeconds,
+                        isQualifying: isQualifying,
+                        contentType: track.contentType,
+                        timestamp: timestamp,
+                        timeZoneIdentifier: timeZone.identifier,
+                        gmtOffsetSeconds: timeZone.secondsFromGMT(for: timestamp)
+                    )
+                }
             }
         }
-        
+
         playbackEngine.onSaveResume = { track, position, accumulatedListenedSeconds in
             Task {
                 let actor = ProgressActor(modelContainer: container)
@@ -211,7 +245,10 @@ public struct ContentView: View {
                     courseName: track.courseName,
                     position: position,
                     duration: track.duration,
-                    accumulatedListenedSeconds: accumulatedListenedSeconds
+                    accumulatedListenedSeconds: accumulatedListenedSeconds,
+                    contentType: track.contentType,
+                    dayNumber: track.dayNumber,
+                    videoAttachmentPath: track.videoAttachmentPath
                 )
             }
         }

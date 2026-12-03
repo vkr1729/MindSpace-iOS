@@ -1,6 +1,6 @@
 import Foundation
 import AVFoundation
-import Combine
+import Observation
 import SwiftUI
 
 public enum PlaybackState: Sendable, Equatable {
@@ -93,53 +93,52 @@ public struct PlaybackCompletionInfo: Sendable, Equatable, Identifiable {
 }
 
 /// Central audio and video playback engine for MindSpace.
+///
+/// `@Observable` (not `ObservableObject`) so SwiftUI tracks each property
+/// separately: `currentTime` ticks 4x/s, and only views that actually read it
+/// (the players) re-render, instead of every view holding the engine.
 @MainActor
-public final class PlaybackEngine: ObservableObject {
+@Observable
+public final class PlaybackEngine {
     public static let shared = PlaybackEngine()
     
-    // MARK: - Published State
-    @Published public private(set) var state: PlaybackState = .idle
-    @Published public private(set) var currentTrack: PlayableTrack?
-    @Published public private(set) var currentPhase: PlaybackPhase = .audio
-    @Published public private(set) var currentTime: Double = 0.0
-    @Published public private(set) var duration: Double = 0.0
-    @Published public var speed: PlaybackSpeed = .normal {
-        didSet {
-            if state == .playing {
-                player?.rate = speed.rawValue
-            }
-        }
-    }
-    @Published public var sleepTimerMinutesRemaining: Int?
-    @Published public var isMiniPlayerVisible: Bool = false
-    @Published public var isFullPlayerPresented: Bool = false
-    @Published public var hasCompletedCurrentSession: Bool = false
-    @Published public var playbackError: String?
-    @Published public var lastCompletionInfo: PlaybackCompletionInfo?
-    @Published public private(set) var isStreaming: Bool = false
+    // MARK: - Observed State
+    public private(set) var state: PlaybackState = .idle
+    public private(set) var currentTrack: PlayableTrack?
+    public private(set) var currentPhase: PlaybackPhase = .audio
+    public private(set) var currentTime: Double = 0.0
+    public private(set) var duration: Double = 0.0
+    public private(set) var speed: PlaybackSpeed = .normal
+    public var sleepTimerMinutesRemaining: Int?
+    public var isMiniPlayerVisible: Bool = false
+    public var isFullPlayerPresented: Bool = false
+    public var hasCompletedCurrentSession: Bool = false
+    public var playbackError: String?
+    public var lastCompletionInfo: PlaybackCompletionInfo?
+    public private(set) var isStreaming: Bool = false
     
     // MARK: - Internal AVFoundation & Components
     public var player: AVPlayer?
-    public var accumulator: ListeningAccumulator?
+    @ObservationIgnored public var accumulator: ListeningAccumulator?
     
-    private var timeObserverToken: Any?
-    private var playerItemObserverTokens: [NSObjectProtocol] = []
-    private var statusObservation: NSKeyValueObservation?
-    private var observedItem: AVPlayerItem?
-    private var pendingInitialSeekSeconds: Double?
-    private var sleepTimerTask: Task<Void, Never>?
-    private var wasPlayingBeforeInterruption = false
-    private var wantsToPlay = false
-    private var lastSavedResumePosition: Double = 0.0
-    private var hasFinalizedCurrentSession = false
-    private var clearedResumeTrackIds = Set<String>()
+    @ObservationIgnored private var timeObserverToken: Any?
+    @ObservationIgnored private var playerItemObserverTokens: [NSObjectProtocol] = []
+    @ObservationIgnored private var statusObservation: NSKeyValueObservation?
+    @ObservationIgnored private var observedItem: AVPlayerItem?
+    @ObservationIgnored private var pendingInitialSeekSeconds: Double?
+    @ObservationIgnored private var sleepTimerTask: Task<Void, Never>?
+    @ObservationIgnored private var wasPlayingBeforeInterruption = false
+    @ObservationIgnored private var wantsToPlay = false
+    @ObservationIgnored private var lastSavedResumePosition: Double = 0.0
+    @ObservationIgnored private var hasFinalizedCurrentSession = false
+    @ObservationIgnored private var clearedResumeTrackIds = Set<String>()
     public static let sleepDeadlineKey = "mindspace.sleepTimerDeadline"
     
     // MARK: - Persistence Callbacks
     // Always invoked from @MainActor context (this class is @MainActor).
-    public var onSessionCompleted: ((PlayableTrack, Double, Bool, UUID) -> Void)?
-    public var onSaveResume: ((PlayableTrack, Double, Double) -> Void)? // (track, position, accumulatedListenedSeconds)
-    public var onClearResume: ((String) -> Void)?
+    @ObservationIgnored public var onSessionCompleted: ((PlayableTrack, Double, Bool, UUID) -> Void)?
+    @ObservationIgnored public var onSaveResume: ((PlayableTrack, Double, Double) -> Void)? // (track, position, accumulatedListenedSeconds)
+    @ObservationIgnored public var onClearResume: ((String) -> Void)?
 
     public init() {
         setupAudioSessionCallbacks()
@@ -225,6 +224,7 @@ public final class PlaybackEngine: ObservableObject {
         setupItemObservers(for: playerItem)
 
         avPlayer.playImmediately(atRate: speed.rawValue)
+        wantsToPlay = true
         updateNowPlayingCenter()
     }
 
@@ -378,6 +378,9 @@ public final class PlaybackEngine: ObservableObject {
         
         player?.pause()
         player = nil
+        // The accumulator belongs to the session that just ended. Keeping it
+        // would let the next track's video phase inherit its qualification.
+        accumulator = nil
         state = .idle
         currentTime = 0.0
         isStreaming = false
@@ -465,15 +468,13 @@ public final class PlaybackEngine: ObservableObject {
         guard let track = currentTrack, currentTime > 0.0, !hasFinalizedCurrentSession else { return }
         if let expected = expectedTrackId, expected != track.id { return }
         if clearedResumeTrackIds.contains(track.id) { return }
-        let position: Double
-        if currentPhase == .video {
-            let videoLen = max(1.0, track.videoDuration ?? duration)
-            position = min(track.duration, max(0.0, (currentTime / videoLen) * track.duration))
-        } else {
-            position = currentTime
-        }
+        // Resume always restarts in the audio phase. Video progress says
+        // nothing about the audio timeline, so a video-phase save points at
+        // the start of the meditation audio with nothing listened yet.
+        let isVideoPhase = currentPhase == .video
+        let position = isVideoPhase ? 0.0 : currentTime
         lastSavedResumePosition = currentTime
-        let accSeconds = accumulator?.accumulatedSeconds ?? 0.0
+        let accSeconds = isVideoPhase ? 0.0 : (accumulator?.accumulatedSeconds ?? 0.0)
         onSaveResume?(track, position, accSeconds)
     }
 
@@ -526,10 +527,20 @@ public final class PlaybackEngine: ObservableObject {
                 guard let self = self, self.observedItem === observed else { return }
                 switch observed.status {
                 case .readyToPlay:
-                    if self.player?.currentItem === observed, self.wantsToPlay {
+                    guard self.player?.currentItem === observed else { return }
+                    // Callers don't always know the media length (e.g. day videos
+                    // launched without `videoDuration`); take it from the item.
+                    if self.duration <= 0 {
+                        let itemSeconds = observed.duration.seconds
+                        if itemSeconds.isFinite, itemSeconds > 0 {
+                            self.duration = itemSeconds
+                        }
+                    }
+                    if self.wantsToPlay {
                         self.applyPendingInitialSeekIfNeeded()
                         self.state = .playing
                     }
+                    self.updateNowPlayingCenter()
                 case .failed:
                     self.state = .idle
                     let err = observed.error?.localizedDescription ?? "Corrupt or unreadable media stream"

@@ -127,8 +127,7 @@ MindSpace-iOS/
 │   ├── MindSpaceApp.swift           # App entry point, ModelContainer & lifecycle
 │   └── Info.plist                   # App configuration & permissions
 ├── Tests/                           # Test Targets
-│   ├── MindSpaceTests/              # 21 unit test suites (Catalog, P0-P2, Concurrency, etc.)
-│   └── MindSpaceUITests/            # Headless iPhone 16 Simulator UI test suite
+│   └── MindSpaceTests/              # 21 unit test suites (Catalog, P0-P2, Concurrency, etc.)
 ├── Resources/                       # Bundled assets & base catalog
 │   ├── Assets.xcassets/             # Opaque Quiet Native AppIcon
 │   ├── catalog.json                 # Core bundle meditation catalog
@@ -140,7 +139,9 @@ MindSpace-iOS/
 │   ├── sync_version.py              # Canonical version alignment across targets
 │   └── verify_codebase.py           # 7-gate static analysis & Zero-Network enforcement
 ├── apps.json                        # Canonical versioning source of truth (v3.0.0, Build 12)
-└── project.yml                      # XcodeGen project specification
+├── project.yml                      # XcodeGen project specification
+├── Package.swift / xtool.yml        # xtool (Linux) build setup — blocked on SwiftData macros, see below
+└── .github/workflows/build-ipa.yml  # Manual macOS runner: unit tests + unsigned IPA
 ```
 
 ---
@@ -213,6 +214,8 @@ MindSpace enforces automated validation gates:
   python3 scripts/inspect_release_artifact.py MindSpace.ipa
   ```
   Validates IPA structure, entitlements, Info.plist entries, and audits for binary credential leaks.
+* **Release Build (GitHub Actions):** run the *MindSpace Unsigned IPA* workflow manually. It runs the static gates and unit tests, then builds, inspects, and uploads the unsigned IPA.
+* **xtool on Linux:** `Package.swift` and `xtool.yml` are ready for `xtool dev build --ipa`, but xtool's Linux SDK can't yet expand SwiftData's `@Model`/`@Query`/`@ModelActor` macros, so releases use the macOS runner for now.
 
 ---
 

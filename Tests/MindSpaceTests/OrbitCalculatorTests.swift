@@ -57,6 +57,40 @@ final class OrbitCalculatorTests: XCTestCase {
         XCTAssertEqual(statsWithPass.currentStreak, 5)
         XCTAssertEqual(statsWithPass.compassionPassUsedCount, 1)
     }
+
+    func testPersistedCompassionPassKeepsProtectingItsDay() {
+        let calc = OrbitCalculator()
+        let calendar = Calendar.current
+        let today = Date()
+
+        let events = [0, 2, 3, 4].map { dayOffset in
+            CompletionEvent(
+                sessionStableId: "sess_\(dayOffset)",
+                actualPlayedSeconds: 600.0,
+                isQualifying: true,
+                timestamp: calendar.date(byAdding: .day, value: -dayOffset, to: today)!
+            )
+        }
+
+        let first = calc.calculateStats(events: events, calendar: calendar, today: today, existingCompassionPasses: 1)
+        XCTAssertEqual(first.currentStreak, 5)
+        let lastUsed = first.passProtectedDayKeys.first.flatMap { DateFormatterCache.dateFromDayKey($0) }
+        XCTAssertNotNil(lastUsed)
+
+        // State after CompassionPassStore.reconcile persisted the consumption.
+        let afterReconcile = calc.calculateStats(
+            events: events,
+            calendar: calendar,
+            today: today,
+            existingCompassionPasses: 0,
+            lastUsedPassDate: lastUsed
+        )
+        XCTAssertEqual(afterReconcile.currentStreak, 5, "A consumed pass must keep protecting its day.")
+        XCTAssertTrue(
+            CompassionPassStore.newlyProtectedDayKeys(stats: afterReconcile, lastUsedPassDate: lastUsed).isEmpty,
+            "The persisted pass must not be consumed again."
+        )
+    }
     
     func testSensitiveTopicExemption() {
         XCTAssertTrue(OrbitCalculator.isSensitiveTopic(courseName: "Depression"))

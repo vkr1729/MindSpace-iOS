@@ -91,6 +91,10 @@ public final class GitHubSyncService: ObservableObject {
     
     private var syncTask: Task<Void, Never>?
     private var isCancelled = false
+    /// Identifies the active queue run so a cancelled run that is still
+    /// winding down can't overwrite the state of a newer run.
+    private var syncRunID: UUID?
+    private var syncBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     
     public init() {}
     
@@ -383,16 +387,20 @@ public final class GitHubSyncService: ObservableObject {
         
         let repo = self.savedRepo.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let token = self.savedPAT
-        
+        let runID = UUID()
+        self.syncRunID = runID
+
+        endSyncBackgroundTask()
+        // The expiration handler runs synchronously on the main thread and
+        // must end the task before returning, or iOS terminates the app.
+        syncBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "MindSpaceSync") { [weak self] in
+            MainActor.assumeIsolated {
+                self?.cancelSync()
+            }
+        }
+
         self.syncTask = Task.detached(priority: .userInitiated) { [weak self] in
             let session = Self.foregroundSession
-            let backgroundTaskID: UIBackgroundTaskIdentifier = await MainActor.run { [weak self] in
-                UIApplication.shared.beginBackgroundTask(withName: "MindSpaceSync") { [weak self] in
-                    Task { @MainActor [weak self] in
-                        self?.cancelSync()
-                    }
-                }
-            }
             var successCount = 0
             var processedCount = 0
             var results: [SyncFileResult] = []
@@ -418,8 +426,13 @@ public final class GitHubSyncService: ObservableObject {
                 let total = items.count
                 let fraction = total > 0 ? Double(done) / Double(total) : 1.0
 
+                let installedPath = outcome.succeeded ? item.relativePath : nil
+                let installedBytes = item.sizeBytes
                 await MainActor.run {
-                    guard let self = self else { return }
+                    if let installedPath {
+                        LibraryAvailability.shared.markAvailable(installedPath, sizeBytes: installedBytes)
+                    }
+                    guard let self = self, self.syncRunID == runID else { return }
                     self.completedTracks = successCount
                     self.totalTracks = total
                     self.progressFraction = fraction
@@ -429,12 +442,15 @@ public final class GitHubSyncService: ObservableObject {
             // Hardening library folder after downloads
             LibraryPathResolver.shared.applyHardeningAndProtection()
 
-            let finishedTaskID = backgroundTaskID
             let finalSuccessCount = successCount
             let finalTotalCount = items.count
             let finalResults = results
             await MainActor.run { [weak self] in
-                if let self = self {
+                LibraryAvailability.shared.refresh()
+                if let self = self, self.syncRunID == runID {
+                    self.syncRunID = nil
+                    self.syncTask = nil
+                    self.endSyncBackgroundTask()
                     self.isSyncing = false
                     self.activeCourseId = nil
                     self.fileResults = finalResults
@@ -451,11 +467,14 @@ public final class GitHubSyncService: ObservableObject {
                         self.lastSuccessMessage = "Successfully downloaded \(finalSuccessCount) tracks!"
                     }
                 }
-                if finishedTaskID != .invalid {
-                    UIApplication.shared.endBackgroundTask(finishedTaskID)
-                }
             }
         }
+    }
+
+    private func endSyncBackgroundTask() {
+        guard syncBackgroundTaskID != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(syncBackgroundTaskID)
+        syncBackgroundTaskID = .invalid
     }
     
     // MARK: - Download Queue Engine
@@ -679,5 +698,8 @@ public final class GitHubSyncService: ObservableObject {
         self.syncTask = nil
         self.isSyncing = false
         self.activeCourseId = nil
+        // The cancelled run may still be unwinding its current request; the
+        // app no longer needs extra background time for it.
+        endSyncBackgroundTask()
     }
 }
