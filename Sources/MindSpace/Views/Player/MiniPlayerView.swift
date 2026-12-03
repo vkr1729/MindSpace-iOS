@@ -3,7 +3,7 @@ import SwiftUI
 /// Compact player with separate, correctly exposed open/play/close actions.
 public struct MiniPlayerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var playbackEngine = PlaybackEngine.shared
+    private let playbackEngine = PlaybackEngine.shared
     
     public init() {}
     

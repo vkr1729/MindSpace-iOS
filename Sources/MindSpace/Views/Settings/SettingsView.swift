@@ -56,7 +56,7 @@ public struct SettingsView: View {
     }
     
     private var storageSizeBytes: Int64 {
-        LibraryPathResolver.shared.getLibraryStorageSizeBytes()
+        LibraryAvailability.shared.totalSizeBytes
     }
     
     public var body: some View {
@@ -905,6 +905,7 @@ public struct SettingsView: View {
         HapticService.shared.medium()
         
         LibraryPathResolver.shared.applyHardeningAndProtection()
+        LibraryAvailability.shared.refresh()
         catalogService.loadCatalog()
         
         Task {

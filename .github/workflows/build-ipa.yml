@@ -1,29 +1,26 @@
-name: MindSpace v3 UAT and Unsigned IPA
+name: MindSpace Unsigned IPA
+
+# SwiftData's macros only run on macOS, so release builds use a macOS runner
+# until xtool's Linux SDK can expand them (see xtool.yml for the local setup).
 
 on:
   workflow_dispatch:
-    inputs:
-      build_ipa:
-        description: Build and inspect the unsigned IPA after tests pass
-        required: true
-        default: true
-        type: boolean
 
 permissions:
   contents: read
 
 concurrency:
-  group: mindspace-v3-uat-${{ github.ref }}
+  group: mindspace-ipa-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  uat:
-    name: iPhone 16 Simulator UAT
+  build:
+    name: Unit tests and unsigned IPA
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 30
 
     steps:
-      - name: Checkout UAT mirror
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Select Xcode 26
@@ -36,7 +33,6 @@ jobs:
             sudo xcode-select -s /Applications/Xcode.app
           fi
           xcodebuild -version
-          xcrun simctl list runtimes
 
       - name: Install build tools
         run: |
@@ -56,7 +52,7 @@ jobs:
           plutil -extract UILaunchScreen xml1 -o - Sources/MindSpace/Info.plist > /dev/null
           plutil -extract UIApplicationSceneManifest xml1 -o - Sources/MindSpace/Info.plist > /dev/null
 
-      - name: Create exact iPhone 16 simulator
+      - name: Create iPhone simulator
         run: |
           RUNTIME_ID=$(xcrun simctl list runtimes --json | python3 -c '
           import json, sys
@@ -77,41 +73,17 @@ jobs:
           xcrun simctl boot "$SIMULATOR_UDID"
           xcrun simctl bootstatus "$SIMULATOR_UDID" -b
           echo "SIMULATOR_UDID=$SIMULATOR_UDID" >> "$GITHUB_ENV"
-          echo "Created iPhone 16 simulator $SIMULATOR_UDID on $RUNTIME_ID"
 
-      - name: Run unit and simulator UI tests
+      - name: Run unit tests
         run: |
           set -o pipefail
           xcodebuild test \
             -project MindSpace.xcodeproj \
             -scheme MindSpace \
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
-            -derivedDataPath build \
-            -resultBundlePath TestResults/MindSpace.xcresult
-
-      - name: Export test attachments and result summary
-        if: always()
-        run: |
-          mkdir -p TestResults/Attachments
-          xcrun simctl io "$SIMULATOR_UDID" screenshot TestResults/simulator-window.png || true
-          xcodebuild -project MindSpace.xcodeproj -scheme MindSpace -showBuildSettings \
-            > TestResults/build-settings.txt || true
-          PROCESSED_INFO="build/Build/Products/Debug-iphonesimulator/MindSpace.app/Info.plist"
-          if [ -f "$PROCESSED_INFO" ]; then
-            cp "$PROCESSED_INFO" TestResults/ProcessedInfo.plist
-            plutil -p "$PROCESSED_INFO"
-          fi
-          if [ -d TestResults/MindSpace.xcresult ]; then
-            xcrun xcresulttool export attachments \
-              --path TestResults/MindSpace.xcresult \
-              --output-path TestResults/Attachments || true
-            xcrun xcresulttool get test-results summary \
-              --path TestResults/MindSpace.xcresult \
-              > TestResults/summary.json || true
-          fi
+            -derivedDataPath build
 
       - name: Compile unsigned device app
-        if: inputs.build_ipa
         run: |
           xcodebuild clean build \
             -project MindSpace.xcodeproj \
@@ -124,7 +96,6 @@ jobs:
             CODE_SIGN_IDENTITY=""
 
       - name: Assemble and verify unsigned IPA
-        if: inputs.build_ipa
         run: |
           rm -rf "$GITHUB_WORKSPACE/Payload"
           rm -f "$GITHUB_WORKSPACE/MindSpace.ipa" "$GITHUB_WORKSPACE/MindSpace.ipa.sha256"
@@ -136,17 +107,7 @@ jobs:
           python3 scripts/sync_version.py --verify-ipa MindSpace.ipa
           python3 scripts/inspect_release_artifact.py MindSpace.ipa
 
-      - name: Upload UAT evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: MindSpace-v3-UAT-Evidence
-          path: TestResults
-          retention-days: 3
-          if-no-files-found: warn
-
-      - name: Upload tested unsigned IPA
-        if: inputs.build_ipa && success()
+      - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
           name: MindSpace-v3.0.0-build12-Unsigned-IPA

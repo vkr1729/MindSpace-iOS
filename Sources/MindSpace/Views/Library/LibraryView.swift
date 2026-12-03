@@ -56,7 +56,7 @@ public enum StatusFilter: String, CaseIterable, Identifiable {
 public struct LibraryView: View {
     @Environment(\.modelContext) private var modelContext
     @ObservedObject private var catalogService = CatalogService.shared
-    @ObservedObject private var playbackEngine = PlaybackEngine.shared
+    private let playbackEngine = PlaybackEngine.shared
     
     @Query(sort: \CompletionEvent.timestamp, order: .reverse) private var completionEvents: [CompletionEvent]
     @Query private var favorites: [FavoriteItem]
@@ -250,6 +250,9 @@ public struct LibraryView: View {
     // MARK: - Category Hierarchy (8 Packs & 15 Singles)
     @ViewBuilder
     private var categoryHierarchyView: some View {
+        // Built once per render; the filters below consult them per session.
+        let completed = completedIDs
+        let favorited = favoriteIDs
         VStack(alignment: .leading, spacing: 20) {
             // PACKS / COURSES SECTION
             if selectedFilter == .all || selectedFilter == .available || selectedFilter == .courses || selectedFilter == .work || selectedFilter == .sport {
@@ -261,7 +264,7 @@ public struct LibraryView: View {
                     }
                     
                     let categoriesWithMatches = filteredCategories.filter { cat in
-                        cat.courses.contains { matchesFilters(course: $0) }
+                        cat.courses.contains { matchesFilters(course: $0, completed: completed, favorited: favorited) }
                     }
                     
                     if !categoriesWithMatches.isEmpty {
@@ -272,7 +275,7 @@ public struct LibraryView: View {
                                 .padding(.horizontal, 20)
                             
                             ForEach(categoriesWithMatches) { category in
-                                let matchingCourses = category.courses.filter { matchesFilters(course: $0) }
+                                let matchingCourses = category.courses.filter { matchesFilters(course: $0, completed: completed, favorited: favorited) }
                                 if !matchingCourses.isEmpty {
                                     VStack(alignment: .leading, spacing: 10) {
                                         HStack {
@@ -315,7 +318,7 @@ public struct LibraryView: View {
                     }
                     
                     let categoriesWithMatches = filteredSingles.filter { cat in
-                        cat.sessions.contains { matchesFilters(session: $0) }
+                        cat.sessions.contains { matchesFilters(session: $0, completed: completed, favorited: favorited) }
                     }
                     
                     if !categoriesWithMatches.isEmpty {
@@ -326,7 +329,7 @@ public struct LibraryView: View {
                                 .padding(.horizontal, 20)
                             
                             ForEach(categoriesWithMatches) { cat in
-                                let matchingSessions = cat.sessions.filter { matchesFilters(session: $0) }
+                                let matchingSessions = cat.sessions.filter { matchesFilters(session: $0, completed: completed, favorited: favorited) }
                                 if !matchingSessions.isEmpty {
                                     NavigationLink(destination: SinglesListView(category: cat, onSelectSession: { single in
                                         HapticService.shared.medium()
@@ -356,7 +359,7 @@ public struct LibraryView: View {
     }
     
     private func courseRow(course: CatalogCourse, category: CatalogCategory) -> some View {
-        let isAvailable = course.sessions.allSatisfy { LibraryPathResolver.shared.isFileAvailable(relativePath: $0.relativePath) }
+        let isAvailable = course.sessions.allSatisfy { LibraryAvailability.shared.isAvailable($0.relativePath) }
         
         return MindSpaceCard(padding: 14) {
             HStack(spacing: 14) {
@@ -479,7 +482,7 @@ public struct LibraryView: View {
             
             // Singles
             ForEach(results.singles) { single in
-                let isAvail = LibraryPathResolver.shared.isFileAvailable(relativePath: single.relativePath)
+                let isAvail = LibraryAvailability.shared.isAvailable(single.relativePath)
                 Button(action: {
                     HapticService.shared.medium()
                     let track = PlayableTrack(
@@ -617,36 +620,36 @@ public struct LibraryView: View {
         }
     }
     
-    private func matchesFilters(course: CatalogCourse) -> Bool {
-        if selectedFilter == .available && !LibraryPathResolver.shared.isCourseAvailable(course: course) {
+    private func matchesFilters(course: CatalogCourse, completed: Set<String>, favorited: Set<String>) -> Bool {
+        if selectedFilter == .available && !LibraryAvailability.shared.isCourseAvailable(course) {
             return false
         }
         if selectedMedia == .video && course.introVideo == nil && !course.sessions.contains(where: { !($0.videoAttachments ?? []).isEmpty }) {
             return false
         }
-        if selectedStatus == .completed && !course.sessions.allSatisfy({ completedIDs.contains($0.id) }) {
+        if selectedStatus == .completed && !course.sessions.allSatisfy({ completed.contains($0.id) }) {
             return false
         }
-        if selectedStatus == .unplayed && course.sessions.contains(where: { completedIDs.contains($0.id) }) {
+        if selectedStatus == .unplayed && course.sessions.contains(where: { completed.contains($0.id) }) {
             return false
         }
-        if selectedStatus == .favorites && !favoriteIDs.contains(course.id) {
+        if selectedStatus == .favorites && !favorited.contains(course.id) {
             return false
         }
         return true
     }
     
-    private func matchesFilters(session: SingleSession) -> Bool {
-        if selectedFilter == .available && !LibraryPathResolver.shared.isFileAvailable(relativePath: session.relativePath) {
+    private func matchesFilters(session: SingleSession, completed: Set<String>, favorited: Set<String>) -> Bool {
+        if selectedFilter == .available && !LibraryAvailability.shared.isAvailable(session.relativePath) {
             return false
         }
         if !selectedDuration.matches(seconds: session.duration) {
             return false
         }
         if selectedMedia == .video { return false } // Single sessions are all audio
-        if selectedStatus == .completed && !completedIDs.contains(session.id) { return false }
-        if selectedStatus == .unplayed && completedIDs.contains(session.id) { return false }
-        if selectedStatus == .favorites && !favoriteIDs.contains(session.id) { return false }
+        if selectedStatus == .completed && !completed.contains(session.id) { return false }
+        if selectedStatus == .unplayed && completed.contains(session.id) { return false }
+        if selectedStatus == .favorites && !favorited.contains(session.id) { return false }
         return true
     }
     
