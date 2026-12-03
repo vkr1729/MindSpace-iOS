@@ -65,7 +65,13 @@ final class DefectRegressionTests: XCTestCase {
     // MARK: - Stale accumulator must not credit the next session
     @MainActor
     func testStaleAccumulatorDoesNotLeakIntoNextVideoPhase() {
-        let engine = PlaybackEngine()
+        // Use the shared engine: a new PlaybackEngine() re-points the shared
+        // AudioSessionManager/NowPlaying callbacks at itself and breaks later
+        // tests once it deallocates.
+        let engine = PlaybackEngine.shared
+        engine.stop()
+        let previousOnSessionCompleted = engine.onSessionCompleted
+        defer { engine.onSessionCompleted = previousOnSessionCompleted }
         let resolver = LibraryPathResolver.shared
 
         let videoRel = "Packs/StaleAccumulator/Day 02 Intro.mp4"
