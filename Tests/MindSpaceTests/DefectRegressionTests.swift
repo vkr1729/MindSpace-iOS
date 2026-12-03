@@ -62,6 +62,59 @@ final class DefectRegressionTests: XCTestCase {
         engine.stop()
     }
     
+    // MARK: - Stale accumulator must not credit the next session
+    @MainActor
+    func testStaleAccumulatorDoesNotLeakIntoNextVideoPhase() {
+        let engine = PlaybackEngine()
+        let resolver = LibraryPathResolver.shared
+
+        let videoRel = "Packs/StaleAccumulator/Day 02 Intro.mp4"
+        let audioRel = "Packs/StaleAccumulator/Day 02.mp3"
+        let videoURL = resolver.libraryDirectoryURL.appendingPathComponent(videoRel)
+        let audioURL = resolver.libraryDirectoryURL.appendingPathComponent(audioRel)
+        try? FileManager.default.createDirectory(at: videoURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? "dummy video".data(using: .utf8)?.write(to: videoURL)
+        try? "dummy audio".data(using: .utf8)?.write(to: audioURL)
+        defer {
+            try? FileManager.default.removeItem(at: videoURL)
+            try? FileManager.default.removeItem(at: audioURL)
+        }
+
+        var completions: [(id: String, qualifying: Bool)] = []
+        engine.onSessionCompleted = { track, _, isQualifying, _ in
+            completions.append((track.id, isQualifying))
+        }
+
+        // A fully listened session leaves a qualified accumulator behind.
+        let previous = PlayableTrack(id: "stale_prev", title: "Previous", relativePath: audioRel, duration: 60.0)
+        engine.loadAndPlay(track: previous)
+        for t in 0...60 {
+            engine.accumulator?.tick(currentTime: Double(t), isPlaying: true)
+        }
+        XCTAssertEqual(engine.accumulator?.hasQualified, true)
+        engine.stop()
+        XCTAssertNil(engine.accumulator, "stop() must drop the finished session's accumulator.")
+
+        let withVideo = PlayableTrack(
+            id: "stale_next",
+            title: "Day 2",
+            courseName: "Basics",
+            relativePath: audioRel,
+            duration: 600.0,
+            videoAttachmentPath: videoRel,
+            dayNumber: 2,
+            videoDuration: 120.0
+        )
+        engine.loadAndPlay(track: withVideo)
+        XCTAssertEqual(engine.currentPhase, .video)
+        XCTAssertNil(engine.accumulator)
+
+        // Leaving mid-video must not credit the session that was never heard.
+        engine.loadAndPlay(track: PlayableTrack(id: "stale_other", title: "Other", relativePath: audioRel, duration: 600.0))
+        XCTAssertFalse(completions.contains { $0.id == "stale_next" })
+        engine.stop()
+    }
+
     // MARK: - P1-02: Compassion Pass 30-Day Rolling Window & 7-Day Earning
     func testP1_02_CompassionPass30DayRollingWindow() {
         let calc = OrbitCalculator()

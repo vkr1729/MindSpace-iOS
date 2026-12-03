@@ -7,6 +7,12 @@ MindSpaceLibrary/
 # Build and Derived Data
 build/
 DerivedData/
+# xtool / SwiftPM outputs
+/.build/
+/xtool/
+/.bsp/
+/.swiftpm/
+/.sourcekit-lsp/
 *.xcodeproj
 *.xcworkspace
 .DS_Store

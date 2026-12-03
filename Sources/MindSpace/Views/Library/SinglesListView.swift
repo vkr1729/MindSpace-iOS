@@ -13,7 +13,7 @@ public struct SinglesListView: View {
     }
     
     private var isCategoryCompletelyDownloaded: Bool {
-        category.sessions.allSatisfy { LibraryPathResolver.shared.isFileAvailable(relativePath: $0.relativePath) }
+        category.sessions.allSatisfy { LibraryAvailability.shared.isAvailable($0.relativePath) }
     }
     
     private var isCategoryCurrentlySyncing: Bool {
@@ -99,7 +99,7 @@ public struct SinglesListView: View {
                 // Track List
                 LazyVStack(spacing: 10) {
                     ForEach(category.sessions) { session in
-                        let isDownloaded = LibraryPathResolver.shared.isFileAvailable(relativePath: session.relativePath)
+                        let isDownloaded = LibraryAvailability.shared.isAvailable(session.relativePath)
                         
                         Button(action: {
                             HapticService.shared.medium()

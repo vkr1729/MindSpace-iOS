@@ -5,7 +5,7 @@ import SwiftData
 public struct CompletionView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @ObservedObject private var playbackEngine = PlaybackEngine.shared
+    private let playbackEngine = PlaybackEngine.shared
     @ObservedObject private var catalogService = CatalogService.shared
     
     public let completionId: UUID?
@@ -265,6 +265,14 @@ public struct CompletionView: View {
             if let targetEvent = completionEvents.first(where: { $0.id == completionId }) {
                 targetEvent.reflectionNote = reflection
                 try? modelContext.save()
+            } else {
+                // The event is written by a background ProgressActor and may
+                // not have reached this view's @Query yet; write it there.
+                let container = modelContext.container
+                Task {
+                    try? await ProgressActor(modelContainer: container)
+                        .saveReflection(for: completionId, note: reflection)
+                }
             }
         } else if let latest = completionEvents.first {
             latest.reflectionNote = reflection
