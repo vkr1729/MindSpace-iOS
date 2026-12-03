@@ -1,0 +1,10 @@
+version: 1
+bundleID: com.mindspace.offline
+product: MindSpace
+infoPath: Sources/MindSpace/Info.plist
+# actool isn't available off macOS, so xtool renders the icon from the PNG.
+iconPath: Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+# Copied into the .app root, where CatalogService reads them via Bundle.main.
+resources:
+  - Resources/catalog.json
+  - Resources/catalog.sha256

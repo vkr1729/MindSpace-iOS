@@ -289,7 +289,7 @@ public struct OnboardingView: View {
     
     // MARK: - Step 4: Content & Storage Setup
     private var contentSetupStep: some View {
-        let storageSize = LibraryPathResolver.shared.getLibraryStorageSizeBytes()
+        let storageSize = LibraryAvailability.shared.totalSizeBytes
         let sizeMB = Double(storageSize) / (1024 * 1024)
         
         return VStack(spacing: 20) {
@@ -391,7 +391,9 @@ public struct OnboardingView: View {
     }
     
     private func completeOnboarding() {
-        let settings = settingsList.first ?? UserSettings()
+        // A detached UserSettings would never be saved and onboarding would
+        // reappear on every launch.
+        let settings = settingsList.first ?? SettingsStore.fetchOrCreate(in: modelContext)
         settings.hasCompletedOnboarding = true
         settings.hasAcknowledgedDisclaimer = true
         settings.selectedGoals = Array(selectedGoals)

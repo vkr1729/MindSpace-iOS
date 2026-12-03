@@ -5,7 +5,7 @@ import SwiftData
 public struct CourseDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @ObservedObject private var playbackEngine = PlaybackEngine.shared
+    private let playbackEngine = PlaybackEngine.shared
     @ObservedObject private var syncService = GitHubSyncService.shared
     
     public let course: CatalogCourse
@@ -148,7 +148,7 @@ public struct CourseDetailView: View {
                     .padding(.horizontal, 20)
                     
                     // MARK: - On-Demand Course Download Banner (if not downloaded)
-                    if !LibraryPathResolver.shared.isCourseAvailable(course: course) {
+                    if !LibraryAvailability.shared.isCourseAvailable(course) {
                         VStack(spacing: 10) {
                             if syncService.isSyncing && syncService.activeCourseId == course.id {
                                 VStack(alignment: .leading, spacing: 8) {

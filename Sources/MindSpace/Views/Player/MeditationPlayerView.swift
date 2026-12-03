@@ -6,7 +6,7 @@ public struct MeditationPlayerView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var playbackEngine = PlaybackEngine.shared
+    private let playbackEngine = PlaybackEngine.shared
 
     @Query private var favorites: [FavoriteItem]
 

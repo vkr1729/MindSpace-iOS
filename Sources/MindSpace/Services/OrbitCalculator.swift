@@ -108,6 +108,11 @@ public struct OrbitCalculator: Sendable {
         if let last = lastUsedPassDate {
             recordedUsedDates.append(last)
         }
+        // Day already covered by a persisted (consumed) pass. It stays
+        // protected without spending another pass; checking it against the
+        // rolling window would count that pass against itself and collapse
+        // the streak as soon as `CompassionPassStore.reconcile` persists it.
+        let persistedProtectedKey = lastUsedPassDate.map { DateFormatterCache.dayKey(from: $0) }
 
         // Anchor traversal at the latest practiced day when the device
         // travelled westward, so future-dated events are not skipped.
@@ -168,21 +173,25 @@ public struct OrbitCalculator: Sendable {
                     break
                 }
 
-                // Check if a pass can be used for this single missed day
-                let pendingDates = recordedUsedDates + tentativeDates
-                let canUseInRollingWindow = pendingDates.allSatisfy { prevUsed in
-                    let diffDays = abs(calendar.dateComponents([.day], from: calendar.startOfDay(for: prevUsed), to: cursor).day ?? 0)
-                    return diffDays >= 30
-                }
-
-                if passesAvailable - tentativePassesUsed > 0 && canUseInRollingWindow {
-                    tentativePassesUsed += 1
-                    tentativeDates.append(cursor)
-                    consecutiveDays += 1 // Tentatively protected by Compassion Pass
+                if key == persistedProtectedKey {
+                    consecutiveDays += 1 // Protected by an already-consumed pass
                 } else {
-                    tentativePassesUsed = 0
-                    tentativeDates.removeAll()
-                    break
+                    // Check if a pass can be used for this single missed day
+                    let pendingDates = recordedUsedDates + tentativeDates
+                    let canUseInRollingWindow = pendingDates.allSatisfy { prevUsed in
+                        let diffDays = abs(calendar.dateComponents([.day], from: calendar.startOfDay(for: prevUsed), to: cursor).day ?? 0)
+                        return diffDays >= 30
+                    }
+
+                    if passesAvailable - tentativePassesUsed > 0 && canUseInRollingWindow {
+                        tentativePassesUsed += 1
+                        tentativeDates.append(cursor)
+                        consecutiveDays += 1 // Tentatively protected by Compassion Pass
+                    } else {
+                        tentativePassesUsed = 0
+                        tentativeDates.removeAll()
+                        break
+                    }
                 }
             }
 

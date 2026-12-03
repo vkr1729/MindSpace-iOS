@@ -5,7 +5,7 @@ import SwiftData
 public struct TodayView: View {
     @Environment(\.modelContext) private var modelContext
     @ObservedObject private var catalogService = CatalogService.shared
-    @ObservedObject private var playbackEngine = PlaybackEngine.shared
+    private let playbackEngine = PlaybackEngine.shared
     
     @Query(sort: \CompletionEvent.timestamp, order: .reverse) private var completionEvents: [CompletionEvent]
     @Query(sort: \PlaybackResume.updatedAt, order: .reverse) private var resumes: [PlaybackResume]
@@ -135,8 +135,9 @@ public struct TodayView: View {
                 resumeSection
                 dailyJourneySection
                 
-                if !recommendations.isEmpty {
-                    recommendationsSection
+                let recommendedItems = recommendations
+                if !recommendedItems.isEmpty {
+                    recommendationsSection(recommendedItems)
                 }
                 
                 if let sleepInfo = dailySleepSound {
@@ -198,11 +199,13 @@ public struct TodayView: View {
     @ViewBuilder
     private var streakHeroSection: some View {
         if !currentSettings.hideStreak {
+            // One streak calculation per render (each one walks every event).
+            let stats = orbitStats
             PracticeSummaryView(
-                currentStreak: orbitStats.currentStreak,
-                milestoneDays: orbitStats.nextMilestoneDays,
-                totalMinutes: orbitStats.totalMindfulMinutes,
-                passesAvailable: orbitStats.compassionPassesAvailable
+                currentStreak: stats.currentStreak,
+                milestoneDays: stats.nextMilestoneDays,
+                totalMinutes: stats.totalMindfulMinutes,
+                passesAvailable: stats.compassionPassesAvailable
             )
             .padding(.horizontal, 20)
         }
@@ -210,7 +213,7 @@ public struct TodayView: View {
     
     @ViewBuilder
     private var storageNoticeCard: some View {
-        if LibraryPathResolver.shared.getLibraryStorageSizeBytes() == 0 {
+        if LibraryAvailability.shared.hasScanned && LibraryAvailability.shared.totalSizeBytes == 0 {
             MindSpaceCard(padding: 14) {
                 HStack(spacing: 12) {
                     Image(systemName: "info.circle.fill")
@@ -250,7 +253,7 @@ public struct TodayView: View {
     }
     
     // MARK: - Recommendations Section
-    private var recommendationsSection: some View {
+    private func recommendationsSection(_ recommendations: [RecommendedItem]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Recommended for You")
@@ -313,7 +316,9 @@ public struct TodayView: View {
                         courseName: resume.courseName,
                         relativePath: resume.relativePath,
                         duration: resume.durationSeconds,
-                        contentType: "meditation"
+                        videoAttachmentPath: resume.videoAttachmentPath,
+                        dayNumber: resume.dayNumber,
+                        contentType: resume.contentType
                     )
                     playbackEngine.loadAndPlay(
                         track: track,

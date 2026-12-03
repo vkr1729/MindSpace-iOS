@@ -191,6 +191,33 @@ public struct ProgressTransferManager: Sendable {
             $0.trimmingCharacters(in: .whitespacesAndNewlines)
         }.filter { !$0.isEmpty }
 
+        // Any failure past this point must discard the staged deletes and
+        // inserts; otherwise the main context's autosave could persist a
+        // half-applied (e.g. wiped) store later.
+        do {
+            try applyStagedImport(
+                document: document,
+                stagedEvents: stagedEvents,
+                stagedResumes: stagedResumes,
+                stagedFavorites: stagedFavorites,
+                modelContext: modelContext,
+                isCleanRestore: isCleanRestore
+            )
+        } catch {
+            modelContext.rollback()
+            throw error
+        }
+    }
+
+    @MainActor
+    private func applyStagedImport(
+        document: MindSpaceBackupDocument,
+        stagedEvents: [(id: UUID, event: CompletionEvent)],
+        stagedResumes: [BackupPlaybackResume],
+        stagedFavorites: [String],
+        modelContext: ModelContext,
+        isCleanRestore: Bool
+    ) throws {
         if isCleanRestore {
             // Delete all existing events, favorites, and resumes
             try modelContext.delete(model: CompletionEvent.self)
